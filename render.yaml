@@ -1,13 +1,12 @@
 services:
   - type: web
-    name: project-hvt1
+    name: phcpw-panel
     runtime: node
     plan: free
     buildCommand: npm install
-    startCommand: npm start
-    healthCheckPath: /healthz
+    startCommand: node server.js
     envVars:
-      - key: SECRET
+      - key: PANEL_KEY
         generateValue: true
-      - key: NODE_VERSION
-        value: 20.11.1
+      - key: DEVICE_KEY
+        generateValue: true
