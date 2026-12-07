@@ -48,10 +48,9 @@ cursor:pointer;transition:.18s;position:relative}
 .dev .dot{position:absolute;top:12px;right:12px;width:9px;height:9px;border-radius:50%;background:var(--rd)}
 .dev.on .dot{background:var(--ok);box-shadow:0 0 10px var(--ok)}
 .dev.off{opacity:.55}
-#tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
-#tabs::-webkit-scrollbar{display:none}
-.tab{white-space:nowrap;padding:9px 14px;border-radius:11px;border:1px solid var(--ln);
-background:var(--pan);color:var(--dim);font-size:12px;cursor:pointer}
+#tabs{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 12px}
+.tab{padding:9px 14px;border-radius:11px;border:1px solid var(--ln);
+background:var(--pan);color:var(--dim);font-size:12px;cursor:pointer;white-space:nowrap}
 .tab:hover{color:var(--tx);border-color:var(--ac)}
 .tab.act{background:rgba(56,189,248,.14);border-color:var(--ac);color:var(--ac);box-shadow:var(--glow)}
 .stage{background:#000;border:1px solid var(--ln);border-radius:14px;overflow:hidden;
@@ -93,6 +92,12 @@ border-radius:12px;padding:12px;font-size:12px;white-space:pre-wrap;word-break:b
 justify-content:center;z-index:80;padding:16px}
 .mbox{width:min(400px,92vw);background:var(--pan);border:1px solid var(--ln);border-radius:16px;
 padding:18px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--glow)}
+#viewer{position:fixed;inset:0;background:rgba(0,0,0,.97);z-index:88;display:flex;
+flex-direction:column}
+.vbar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ln)}
+.vttl{flex:1;font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap}
+.vbody{flex:1;display:flex;align-items:center;justify-content:center;padding:10px;overflow:auto}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);
 background:var(--pan2);border:1px solid var(--ac);box-shadow:var(--glow);padding:10px 16px;
 border-radius:12px;font-size:12px;opacity:0;pointer-events:none;transition:.25s;z-index:95}
@@ -116,6 +121,15 @@ border-radius:12px;font-size:12px;opacity:0;pointer-events:none;transition:.25s;
 <section id="body"></section>
 </main>
 
+<div id="viewer" class="hidden">
+<div class="vbar">
+<div id="vttl" class="vttl"></div>
+<button id="vdl" class="btn">⬇</button>
+<button id="vclose" class="btn">✕</button>
+</div>
+<div id="vbody" class="vbody"></div>
+</div>
+
 <div id="modal" class="hidden"><div class="mbox">
 <div id="mt" class="dim"></div>
 <input id="mi">
@@ -124,6 +138,8 @@ border-radius:12px;font-size:12px;opacity:0;pointer-events:none;transition:.25s;
 <button class="btn" id="mno">Cancel</button>
 </div></div></div>
 
+<input id="wallFile" type="file" accept="image/*" hidden>
+
 <div id="toast"></div>
 
 <script>
@@ -131,8 +147,9 @@ var $=function(s){return document.querySelector(s)};
 var ws=null,devices=[],cur=null,pending={},rid=0;
 var streams={screen:false,cam:false,mic:false,snd:false};
 var actx=null,micGain=null,sndGain=null,micDest=null,sndDest=null,micStream=null,sndStream=null,playAt=0;
-var rec=null,recChunks=[],recKind='',toastT=null,askCb=null,curPath='',upPath='';
-var scrCv=null,camCv=null;
+var rec=null,recChunks=[],recKind='',toastT=null,askCb=null;
+var curEnc='',curPath='',upPath='';
+var scrCv=null,camCv=null,viewUrl=null;
 
 function toast(m){var t=$('#toast');t.textContent=m;t.classList.add('on');
 clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('on')},2200);}
@@ -266,7 +283,7 @@ function openDevice(id){
   buildTabs();tab('overview');
 }
 
-function goBack(){stopAll();cur=null;
+function goBack(){stopAll();closeView();cur=null;
   $('#panel').classList.add('hidden');$('#devices').classList.remove('hidden');
   $('#back').classList.add('hidden');}
 
@@ -286,7 +303,7 @@ function buildTabs(){
 }
 
 function tab(k){
-  stopAll();
+  stopAll();closeView();
   var all=document.querySelectorAll('.tab');
   for(var i=0;i<all.length;i++)all[i].classList.remove('act');
   var ix=KEYS.indexOf(k);
@@ -309,7 +326,8 @@ function ov(b){
   '<button class="btn" data-a="torch_on">Torch on</button>'+
   '<button class="btn" data-a="torch_off">Torch off</button>'+
   '<button class="btn" data-a="vibrate">Vibrate</button>'+
-  '<button class="btn" data-a="wallpaper">Wallpaper</button>'+
+  '<button class="btn" data-a="wall_pick">Set wallpaper</button>'+
+  '<button class="btn" data-a="wall_random">Random wallpaper</button>'+
   '<button class="btn" data-a="restart">Restart</button></div>'+
   '<div class="rowbtns">'+
   '<button class="btn" data-a="toast">Toast</button>'+
@@ -334,6 +352,8 @@ function ov(b){
 function quick(a){
   var p=a.split('_'),base=p[0],arg=p[1];
   if(base==='torch'){cmd('torch',{on:arg==='on'});return toast('torch '+arg);}
+  if(a==='wall_pick')return $('#wallFile').click();
+  if(a==='wall_random'){cmd('wallpaper');return toast('wallpaper changed');}
   if(base==='toast')return ask('Text',function(v){cmd('toast',{text:v})});
   if(base==='clip')return ask('Text',function(v){cmd('clip',{text:v})});
   if(base==='speak')return ask('Text',function(v){cmd('speak',{text:v})});
@@ -431,18 +451,22 @@ function files(b){
   '<input id="fin" type="file" multiple hidden></div><div id="flist" class="list"></div>';
   $('#fup').onclick=function(){if(upPath)loadDir(upPath)};
   $('#fmk').onclick=function(){ask('Folder name',function(v){
-    cmd('file_mkdir',{path:b64(curPath),name:v}).then(redraw)})};
+    cmd('file_mkdir',{path:curEnc,name:v}).then(redraw)})};
   $('#fin').onchange=function(e){upload([].slice.call(e.target.files))};
   loadDir('');
 }
 
+/* p = already base64 */
 function loadDir(p){
-  cmd('file_list',{path:b64(p)}).then(function(r){
+  cmd('file_list',{path:p}).then(function(r){
     if(!r||!r.ok)return toast('cannot open');
-    curPath=r.path;upPath=r.up||'';
+    curEnc=r.p||'';
+    curPath=r.path||'';
+    upPath=r.up||'';
     $('#fpath').textContent=curPath;
     var box=$('#flist');box.innerHTML='';
-    if(!r.items||!r.items.length){box.innerHTML='<div class="item"><div class="nm dim">empty</div></div>';return;}
+    if(!r.items||!r.items.length){
+      box.innerHTML='<div class="item"><div class="nm dim">empty</div></div>';return;}
     r.items.forEach(function(it){
       var row=document.createElement('div');row.className='item';
       var ic=document.createElement('div');ic.className='ic';
@@ -456,7 +480,7 @@ function loadDir(p){
     });
   });
 }
-function redraw(){loadDir(curPath)}
+function redraw(){loadDir(curEnc)}
 
 function fileMenu(it){
   var w=document.createElement('div');w.className='list';
@@ -467,17 +491,20 @@ function fileMenu(it){
     r.onclick=function(){w.remove();fn()};
     w.appendChild(r);
   }
-  if(it.i||it.v||it.a)add('Open',function(){preview(it)});
-  add('Download',function(){download(it)});
-  add('Rename',function(){ask('New name',function(v){
+  if(it.d)add('📂 Open folder',function(){loadDir(it.p)});
+  if(it.i||it.v||it.a)add('👁 Open',function(){preview(it)});
+  add('⬇ Download',function(){download(it)});
+  add('✏ Rename',function(){ask('New name',function(v){
     cmd('file_rename',{path:it.p,name:v}).then(redraw)})});
-  add('Copy here',function(){cmd('file_copy',{path:it.p,dest:b64(curPath)}).then(redraw)});
-  add('Move to',function(){ask('Destination',function(v){
+  add('📋 Copy here',function(){cmd('file_copy',{path:it.p,dest:curEnc}).then(redraw)});
+  add('✂ Move here',function(){cmd('file_move',{path:it.p,dest:curEnc}).then(redraw)});
+  add('✂ Move to…',function(){ask('Destination path',function(v){
     cmd('file_move',{path:it.p,dest:b64(v)}).then(redraw)})});
-  add('Zip',function(){cmd('file_zip',{path:it.p}).then(function(){toast('zipped');redraw()})});
-  add('Delete',function(){
-    if(!confirm('Delete '+it.n+' ?'))return;
-    cmd('file_delete',{path:it.p}).then(redraw);
+  add('🗜 Zip',function(){cmd('file_zip',{path:it.p}).then(function(){toast('zipped');redraw()})});
+  add('🗑 Delete',function(){
+    if(!confirm('Delete '+(it.d?'folder ':'')+it.n+' ?'))return;
+    cmd('file_delete',{path:it.p}).then(function(r){
+      toast(r&&r.ok?'deleted':'failed');redraw();});
   },'danger');
   $('#flist').appendChild(w);
 }
@@ -488,12 +515,44 @@ function dlUrl(it,inline){
 }
 function download(it){var a=document.createElement('a');a.href=dlUrl(it,false);
 a.download=it.n;a.click();toast('downloading');}
+
+/* ---- inline viewer (blob based, no popup) ---- */
+function closeView(){
+  var v=$('#viewer');v.classList.add('hidden');$('#vbody').innerHTML='';
+  if(viewUrl){URL.revokeObjectURL(viewUrl);viewUrl=null;}
+}
+$('#vclose').onclick=closeView;
+$('#vdl').onclick=function(){if(curView)download(curView)};
+var curView=null;
+
 function preview(it){
-  var u=dlUrl(it,true),w=window.open('','_blank');
-  if(!w)return toast('popup blocked');
-  if(it.i)w.document.write('<body style="margin:0;background:#000"><img src="'+u+'" style="max-width:100%">');
-  else if(it.v)w.document.write('<body style="margin:0;background:#000"><video src="'+u+'" controls autoplay style="max-width:100%">');
-  else w.document.write('<body style="margin:0;background:#000"><audio src="'+u+'" controls autoplay>');
+  curView=it;
+  var v=$('#viewer');v.classList.remove('hidden');
+  $('#vttl').textContent=it.n;
+  var body=$('#vbody');body.innerHTML='<span class="dim">loading…</span>';
+  if(viewUrl){URL.revokeObjectURL(viewUrl);viewUrl=null;}
+
+  fetch(dlUrl(it,true)).then(function(r){
+    if(!r.ok)throw 0;
+    return r.blob();
+  }).then(function(b){
+    viewUrl=URL.createObjectURL(b);
+    body.innerHTML='';
+    var el;
+    if(it.v){
+      el=document.createElement('video');
+      el.controls=true;el.autoplay=true;el.playsInline=true;
+    } else if(it.a){
+      el=document.createElement('audio');
+      el.controls=true;el.autoplay=true;
+    } else {
+      el=document.createElement('img');
+    }
+    el.src=viewUrl;
+    el.style.maxWidth='100%';
+    el.style.maxHeight='100%';
+    body.appendChild(el);
+  }).catch(function(){body.innerHTML='<span class="dim">failed to load</span>'});
 }
 
 function upload(list){
@@ -501,13 +560,25 @@ function upload(list){
   function next(){
     if(i>=list.length){toast('upload done');return redraw();}
     var f=list[i++];toast('uploading '+f.name);
-    fetch('/api/up?id='+encodeURIComponent(cur)+'&path='+encodeURIComponent(b64(curPath))+
+    fetch('/api/up?id='+encodeURIComponent(cur)+'&path='+encodeURIComponent(curEnc)+
       '&name='+encodeURIComponent(f.name),
       {method:'POST',body:f,headers:{'Content-Type':'application/octet-stream'}})
       .catch(function(){toast('failed '+f.name)}).then(next);
   }
   next();
 }
+
+$('#wallFile').onchange=function(e){
+  var f=e.target.files[0];
+  if(!f)return;
+  toast('setting wallpaper…');
+  fetch('/api/wall?id='+encodeURIComponent(cur)+'&dir='+encodeURIComponent(b64('/sdcard')),
+    {method:'POST',body:f,headers:{'Content-Type':'application/octet-stream'}})
+    .then(function(r){return r.json()})
+    .then(function(d){toast(d&&d.ok?'wallpaper set':'failed')})
+    .catch(function(){toast('failed')});
+  e.target.value='';
+};
 
 function txt(kind){
   $('#body').innerHTML='<div class="toolbar"><input id="tf" placeholder="filter">'+
@@ -544,7 +615,8 @@ function perms(){
   $('#body').innerHTML='<div class="toolbar"><button class="btn" id="pr">⟳</button>'+
   '<button class="btn primary" id="pa">Grant all</button></div><div id="pl" class="list"></div>';
   $('#pr').onclick=perms;
-  $('#pa').onclick=function(){cmd('perm_wizard');toast('wizard opened')};
+  $('#pa').onclick=function(){cmd('perm_wizard');toast('wizard opened');
+    setTimeout(perms,2500)};
   cmd('perm_list').then(function(r){
     var box=$('#pl');box.innerHTML='';
     (r&&r.items||[]).forEach(function(it){
@@ -556,7 +628,8 @@ function perms(){
       if(!it.ok){
         var btn=document.createElement('button');btn.className='btn';btn.textContent='Request';
         btn.onclick=function(e){e.stopPropagation();
-          cmd('perm_request',{perm:it.perm});toast('sent')};
+          cmd('perm_request',{perm:it.perm});toast('sent — ফোনে ডায়ালগ দেখুন');
+          setTimeout(perms,4000)};
         row.appendChild(btn);
       }
       box.appendChild(row);
@@ -631,10 +704,11 @@ const server = http.createServer((req, res) => {
 
     const tid = nextTid();
     const name = String(url.searchParams.get('name') || 'file.bin').replace(/["\\]/g, '_');
+    const inline = url.searchParams.get('inline') === '1';
 
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
-      'Content-Disposition': 'attachment; filename="' + name + '"',
+      'Content-Disposition': (inline ? 'inline' : 'attachment') + '; filename="' + name + '"',
       'Cache-Control': 'no-store'
     });
 
@@ -658,6 +732,29 @@ const server = http.createServer((req, res) => {
       path: url.searchParams.get('path'),
       name: url.searchParams.get('name'),
       size: Number(req.headers['content-length'] || 0)
+    }));
+
+    req.on('data', c => { if (alive(d.ws)) d.ws.send(frame('U', tid, c)); });
+    req.on('end', () => {
+      if (alive(d.ws)) d.ws.send(JSON.stringify({ type: 'cmd', cmd: 'file_put_end', tid }));
+      else { const t = transfers.get(tid); if (t) { transfers.delete(tid); json(t.res, 410, { err: 'gone' }); } }
+    });
+    req.on('close', () => { if (!res.writableEnded) transfers.delete(tid); });
+    return;
+  }
+
+  /* wallpaper upload -> file_put then wallpaper_set */
+  if (path === '/api/wall' && req.method === 'POST') {
+    const d = devices.get(url.searchParams.get('id'));
+    if (!d || !d.online || !alive(d.ws)) return json(res, 404, { err: 'offline' });
+
+    const tid = nextTid();
+    const name = 'wall_in_' + Date.now() + '.jpg';
+    transfers.set(tid, { res, kind: 'wall', deviceId: d.id });
+
+    d.ws.send(JSON.stringify({
+      type: 'cmd', cmd: 'file_put', tid,
+      path: url.searchParams.get('dir'), name, size: 0
     }));
 
     req.on('data', c => { if (alive(d.ws)) d.ws.send(frame('U', tid, c)); });
@@ -771,14 +868,31 @@ function onBinary(ws, data) {
 function onFile(m) {
   const t = transfers.get(m.tid);
   if (!t) return;
+
   if (m.type === 'file_meta') {
     if (m.size) t.res.setHeader('Content-Length', m.size);
     return;
   }
-  if (m.type === 'file_err') { transfers.delete(m.tid); try { t.res.end(); } catch (_) {} return; }
-  if (m.type === 'file_end') { transfers.delete(m.tid); try { t.res.end(); } catch (_) {} return; }
+  if (m.type === 'file_err') {
+    transfers.delete(m.tid);
+    try { t.res.statusCode = 404; t.res.end(); } catch (_) {}
+    return;
+  }
+  if (m.type === 'file_end') {
+    transfers.delete(m.tid);
+    try { t.res.end(); } catch (_) {}
+    return;
+  }
   if (m.type === 'file_put_done') {
     transfers.delete(m.tid);
+    if (t.kind === 'wall' && m.ok && m.path) {
+      const d = devices.get(t.deviceId);
+      if (d && alive(d.ws)) {
+        d.ws.send(JSON.stringify({ type: 'cmd', cmd: 'wallpaper_set', path: m.path }));
+      }
+      try { json(t.res, 200, { ok: true }); } catch (_) {}
+      return;
+    }
     try { json(t.res, 200, { ok: !!m.ok }); } catch (_) {}
   }
 }
