@@ -148,10 +148,6 @@ cursor:pointer;position:relative}
 .dev .dot{position:absolute;top:12px;right:12px;width:9px;height:9px;border-radius:50%;background:var(--rd)}
 .dev.on .dot{background:var(--ok);box-shadow:0 0 10px var(--ok)}
 .dev.off{opacity:.55}
-#tabs{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 12px}
-.tab{padding:9px 14px;border-radius:11px;border:1px solid var(--ln);background:var(--pan);
-color:var(--dim);font-size:12px;cursor:pointer;white-space:nowrap}
-.tab.act{background:rgba(56,189,248,.14);border-color:var(--ac);color:var(--ac)}
 .stage{position:relative;background:#000;border:1px solid var(--ln);border-radius:14px;
 overflow:hidden;height:70vh;min-height:260px;display:flex}
 #scrCv,#camCv{width:100%;height:100%;display:block;touch-action:none}
@@ -339,7 +335,7 @@ function connect(){
  catch(e){setState('ws blocked','bad');reconnectT=setTimeout(connect,2500);return;}
  ws.binaryType='arraybuffer';
  clearTimeout(watchdog);
- watchdog=setTimeout(function(){if(!wsOpen){setState('no handshake','bad');try{ws.close()}catch(e){}}},8000);
+ watchdog=setTimeout(function(){if(!wsOpen){setState('no handshake','bad');try{ws.close()}catch(e){}}},10000);
  ws.onopen=function(){wsOpen=true;clearTimeout(watchdog);setState('connected','on');
   try{ws.send(JSON.stringify({type:'hello',role:'admin'}))}catch(e){}};
  ws.onerror=function(){if(!wsOpen)setState('ws error','bad')};
@@ -404,13 +400,14 @@ function draw(bytes,cv){
 
 function audioInit(){
  if(actx)return;
- try{actx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:44100});}catch(e){return;}
+ try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return;}
  micGain=actx.createGain();sndGain=actx.createGain();callGain=actx.createGain();
- micStream=actx.createMediaStreamDestination().stream;
- sndStream=actx.createMediaStreamDestination().stream;
- callStream=actx.createMediaStreamDestination().stream;
- micGain.connect(actx.destination);sndGain.connect(actx.destination);callGain.connect(actx.destination);
- micGain.connect(micStream.destination?actx.createMediaStreamDestination():actx.destination);
+ var d1=actx.createMediaStreamDestination(),d2=actx.createMediaStreamDestination(),
+     d3=actx.createMediaStreamDestination();
+ micGain.connect(actx.destination);micGain.connect(d1);
+ sndGain.connect(actx.destination);sndGain.connect(d2);
+ callGain.connect(actx.destination);callGain.connect(d3);
+ micStream=d1.stream;sndStream=d2.stream;callStream=d3.stream;
  playAt=actx.currentTime;
 }
 
@@ -438,7 +435,7 @@ function startRec(kind,cv){
  if(a&&a.getAudioTracks)a.getAudioTracks().forEach(function(t){s.addTrack(t)});
  if(!s.getTracks().length)return toast('nothing to record');
  recChunks=[];recKind=kind;
- rec=new MediaRecorder(s,{mimeType:'video/webm'});
+ try{rec=new MediaRecorder(s,{mimeType:'video/webm'});}catch(e){return toast('recorder failed')}
  rec.ondataavailable=function(e){if(e.data.size)recChunks.push(e.data)};
  rec.onstop=function(){
   var u=URL.createObjectURL(new Blob(recChunks,{type:'video/webm'}));
@@ -529,7 +526,7 @@ function overview(){
  curView='overview';setTxt('ttl','Overview');
  var b=el('body');if(!b)return;
  b.innerHTML='<div class="grid" id="cg"></div>';
- var g=el('cg');
+ var g=el('cg');if(!g)return;
  CARDS.forEach(function(c){
   var d=document.createElement('div');
   d.className='card'+(c[4]?' '+c[4]:'');
@@ -627,7 +624,8 @@ function scr(b){
  '<button class="btn" id="srec">● Record</button><button class="btn ghost" id="sstop">Stop</button></div>';
  scrCv=el('scrCv');
  cmd('screen_start');streams.screen=true;
- var cv=scrCv,down=false,sx=0,sy=0,st=0,moved=false;
+ var cv=scrCv;if(!cv)return;
+ var down=false,sx=0,sy=0,st=0,moved=false;
  function norm(e){
   var r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
   var cx=(e.clientX-r.left)*dpr,cy=(e.clientY-r.top)*dpr;
@@ -712,8 +710,8 @@ function loc(b){
 function onLoc(m){
  lastLoc={lat:m.lat,lon:m.lon};
  var info=el('linfo');
- if(info)info.textContent='Lat: '+m.lat+'\nLon: '+m.lon+'\nAcc: '+m.acc+' m\nSpeed: '+
-  ((m.speed||m.spd||0)).toFixed(1)+' km/h\nProvider: '+(m.prv||'-')+'\nTime: '+new Date(m.t).toLocaleString();
+ if(info)info.textContent='Lat: '+m.lat+'\\nLon: '+m.lon+'\\nAcc: '+m.acc+' m\\nSpeed: '+
+  ((m.speed||m.spd||0)).toFixed(1)+' km/h\\nProvider: '+(m.prv||'-')+'\\nTime: '+new Date(m.t).toLocaleString();
  if(mapReady&&map&&typeof L!=='undefined'){
   try{if(!marker)marker=L.marker([m.lat,m.lon]).addTo(map);else marker.setLatLng([m.lat,m.lon]);
    map.setView([m.lat,m.lon],17);}catch(e){}
@@ -884,7 +882,7 @@ function ransom(b){
 
 /* ---------- helpers ---------- */
 function b64(s){return btoa(unescape(encodeURIComponent(s)))
- .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+ .replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');}
 function fmt(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024|0)+' KB';
  if(n<1073741824)return (n/1048576).toFixed(1)+' MB';return (n/1073741824).toFixed(2)+' GB';}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
@@ -989,8 +987,8 @@ function fileMenu(it){
    if(!r||!r.ok)return toast('failed');location.href=dlUrl({n:r.name,p:r.path},false);})}});
  items.push({label:'ℹ Properties',fn:function(){
   showModal('<pre style="font-size:12px;white-space:pre-wrap;max-width:90vw">'+
-   esc('Name: '+it.n+'\nPath: '+(curPath||'')+'\nType: '+(it.d?'Folder':'File')+
-   '\nSize: '+(it.d?'-':fmt(it.s)))+'</pre>')}});
+   esc('Name: '+it.n+'\\nPath: '+(curPath||'')+'\\nType: '+(it.d?'Folder':'File')+
+   '\\nSize: '+(it.d?'-':fmt(it.s)))+'</pre>')}});
  items.push({label:'✏ Rename',fn:function(){ask('New name',function(v){
   cmd('file_rename',{path:it.p,name:v}).then(redraw)})}});
  items.push({label:'📋 Copy to…',fn:function(){pickDir('Copy to…',function(dest){
@@ -1166,7 +1164,7 @@ function wire(){
  },3000);
 }
 
-wire();
+try{wire();}catch(e){showErr('wire: '+e.message);}
 window.__appReady=true;
 connect();
 })();`;
@@ -1203,7 +1201,6 @@ function json(res, code, obj) {
   } catch (_) {}
 }
 
-/* streaming upload with backpressure + early chunk buffering is device-side */
 function streamUp(d, tid, req, arm, done) {
   let pending = null, ended = false, finished = false, scheduled = false;
   const finish = ok => { if (!finished) { finished = true; done(ok); } };
